@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import {CampaignRequest} from "./models/CampaignTypes.sol";
+import {CampaignRequest, RequestVote} from "./models/CampaignTypes.sol";
 
 
 contract Campaign{
@@ -14,6 +14,7 @@ contract Campaign{
     mapping(address => bool) public donators;
     uint256 public donatorsCount;
     bool public completed;
+    mapping(uint256 => uint256) public rejectionCount;
 
     modifier restricted(){
         require(msg.sender == manager, "Only manager can perform this action");
@@ -27,6 +28,7 @@ contract Campaign{
 
     function contribute() public payable{
         require(!completed, "Campaign is completed");
+        require(msg.sender != manager, "Manager cannot donate to own campaign");
         require(msg.value >= minimumContribution, "Donation is below minimum");
         
         if(!donators[msg.sender]){
@@ -35,6 +37,22 @@ contract Campaign{
         }
         donatorTotalContribution[msg.sender] += msg.value;
     }
+    function requiredApprovals() public view returns (uint256) {
+        return donatorsCount / 2 + 1;
+    }
+
+    function requestCount() external view returns (uint256) {
+        return requests.length;
+    }
+
+    function hasApproved(uint256 index, address account) external view returns (bool) {
+        return voteOf(index, account) == RequestVote.For;
+    }
+
+    function voteOf(uint256 index, address account) public view returns (RequestVote) {
+        return requests[index].votes[account];
+    }
+
     function createRequest(string memory description, uint value, address recipient) public restricted{
         require(bytes(description).length > 0, "Description is required");
         require(value > 0, "Value must be greater than zero");
@@ -48,19 +66,35 @@ contract Campaign{
         newRequest.complete = false;
         newRequest.approvalCount = 0;
     }
-    function approveRequest(uint index) public{
-        require(donators[msg.sender], "Only donators can approve");
-        require(!requests[index].approvedBy[msg.sender], "Request already approved");
+    function approveRequest(uint index) public {
+        voteOnRequest(index, true);
+    }
 
-        requests[index].approvedBy[msg.sender] = true;
-        requests[index].approvalCount++;
+    function voteOnRequest(uint256 index, bool support) public {
+        require(donators[msg.sender], "Only donators can vote");
+        require(index < requests.length, "Request does not exist");
+
+        CampaignRequest storage request = requests[index];
+        require(!request.complete, "Request is already complete");
+        require(request.votes[msg.sender] == RequestVote.Uncast, "Already voted on this request");
+
+        if (support) {
+            request.votes[msg.sender] = RequestVote.For;
+            request.approvalCount++;
+        } else {
+            request.votes[msg.sender] = RequestVote.Against;
+            rejectionCount[index]++;
+        }
     }
     function finalizeRequest(uint index) public restricted{
         require(index < requests.length, "Request does not exist");
 
         CampaignRequest storage request = requests[index];
         require(!request.complete, "Request is already complete");
-        require(request.approvalCount > donatorsCount / 2, "Not enought approvals");
+        require(
+            request.approvalCount >= requiredApprovals(),
+            "Not enough approvals"
+        );
         require(address(this).balance >= request.value, "Insufficient campaign balance");
 
         request.complete = true;

@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {Campaign} from "../Campaign.sol";
-import {CampaignRequest} from "../models/CampaignTypes.sol";
+import {RequestVote} from "../models/CampaignTypes.sol";
 
 
 contract CampaignTest is Test{
@@ -55,6 +55,135 @@ contract CampaignTest is Test{
             value : invalidContribution
         }();
     }
+    function test_ManagerCannotDonateOrGainVotingRightsOnOwnCampaign() public {
+        vm.deal(manager, 1 ether);
+        vm.expectRevert("Manager cannot donate to own campaign");
+        vm.prank(manager);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+
+        assertEq(address(campaign).balance, 0);
+        assertEq(campaign.donatorsCount(), 0);
+        assertFalse(campaign.donators(manager));
+        assertEq(campaign.donatorTotalContribution(manager), 0);
+
+        vm.prank(manager);
+        campaign.createRequest(DUMMY_DESCRIPTION, VALID_CONTRIBUTION, recipient);
+        assertEq(campaign.requestCount(), 1);
+
+        vm.expectRevert("Only donators can vote");
+        vm.prank(manager);
+        campaign.approveRequest(0);
+        assertFalse(campaign.hasApproved(0, manager));
+    }
+
+    function test_ManagerCanDonateAndVoteOnAnotherCampaign() public {
+        Campaign other = new Campaign(MINIMUM_CONTRIBUTION, FUNDING_GOAL, donorOne);
+        vm.deal(manager, 1 ether);
+
+        vm.prank(manager);
+        other.contribute{value: VALID_CONTRIBUTION}();
+
+        vm.prank(donorOne);
+        other.createRequest(DUMMY_DESCRIPTION, VALID_CONTRIBUTION, recipient);
+
+        vm.prank(manager);
+        other.approveRequest(0);
+
+        assertEq(other.donatorsCount(), 1);
+        assertTrue(other.hasApproved(0, manager));
+
+        vm.prank(donorOne);
+        other.finalizeRequest(0);
+        assertEq(address(other).balance, 0);
+    }
+
+    function test_ExactlyHalfCannotFundRequestEvenWhenOtherDonorAbstains() public {
+        vm.prank(donorOne);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+        vm.prank(donorTwo);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+
+        vm.prank(manager);
+        campaign.createRequest(DUMMY_DESCRIPTION, VALID_CONTRIBUTION, recipient);
+
+        vm.prank(donorOne);
+        campaign.approveRequest(0);
+        assertEq(campaign.requiredApprovals(), 2);
+
+        vm.prank(manager);
+        vm.expectRevert("Not enough approvals");
+        campaign.finalizeRequest(0);
+
+        vm.prank(donorTwo);
+        campaign.approveRequest(0);
+
+        vm.prank(donorOne);
+        vm.expectRevert("Only manager can perform this action");
+        campaign.finalizeRequest(0);
+
+        vm.prank(manager);
+        campaign.finalizeRequest(0);
+        assertEq(recipient.balance, VALID_CONTRIBUTION);
+        assertEq(address(campaign).balance, VALID_CONTRIBUTION);
+    }
+
+    function test_OneForAndOneAgainstNeedsThirdDonorToVoteFor() public {
+        vm.prank(donorOne);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+        vm.prank(donorTwo);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+        vm.prank(nonDonor);
+        campaign.contribute{value: VALID_CONTRIBUTION}();
+        assertEq(campaign.requiredApprovals(), 2);
+
+        vm.startPrank(manager);
+        campaign.createRequest(DUMMY_DESCRIPTION, VALID_CONTRIBUTION, recipient);
+        campaign.createRequest("Second request", VALID_CONTRIBUTION, recipient);
+        vm.stopPrank();
+
+        vm.prank(donorOne);
+        campaign.voteOnRequest(0, true);
+        vm.prank(donorTwo);
+        campaign.voteOnRequest(0, false);
+
+        assertEq(uint8(campaign.voteOf(0, donorOne)), uint8(RequestVote.For));
+        assertEq(uint8(campaign.voteOf(0, donorTwo)), uint8(RequestVote.Against));
+        assertEq(campaign.rejectionCount(0), 1);
+        assertFalse(campaign.hasApproved(0, donorTwo));
+        assertEq(uint8(campaign.voteOf(1, donorTwo)), uint8(RequestVote.Uncast));
+        assertEq(campaign.rejectionCount(1), 0);
+
+        vm.prank(donorTwo);
+        vm.expectRevert("Already voted on this request");
+        campaign.approveRequest(0);
+
+        vm.prank(manager);
+        vm.expectRevert("Not enough approvals");
+        campaign.finalizeRequest(0);
+
+        vm.prank(donorTwo);
+        campaign.voteOnRequest(1, true);
+        vm.prank(nonDonor);
+        campaign.voteOnRequest(0, true);
+
+        vm.startPrank(manager);
+        campaign.finalizeRequest(0);
+        vm.expectRevert("Not enough approvals");
+        campaign.finalizeRequest(1);
+        vm.stopPrank();
+
+        assertEq(recipient.balance, VALID_CONTRIBUTION);
+    }
+
+    function test_ZeroDonorsCannotApprovePayout() public {
+        vm.deal(address(campaign), VALID_CONTRIBUTION);
+        vm.startPrank(manager);
+        campaign.createRequest(DUMMY_DESCRIPTION, VALID_CONTRIBUTION, recipient);
+        vm.expectRevert("Not enough approvals");
+        campaign.finalizeRequest(0);
+        vm.stopPrank();
+    }
+
     function test_ValidContributionSucceedes() public{
         vm.prank(donorOne);
         campaign.contribute{

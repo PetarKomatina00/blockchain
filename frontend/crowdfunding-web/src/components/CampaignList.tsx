@@ -1,111 +1,122 @@
-import type { Address } from "viem";
-import { useReadContract } from "wagmi";
+import { useReadContracts } from "wagmi";
+import { formatEther, isAddressEqual, type Address } from "viem";
 import { Link } from "react-router";
-import {campaignFactoryAbi,campaignFactoryAddress} from "../contracts/campaignFactory";
-import { sepolia } from "viem/chains";
+import { campaignContract, useCampaignAddresses } from "../web3/campaigns";
 
-function shortenAddress(address: Address): string {
-  return `${address.slice(0, 8)}...${address.slice(-6)}`;
-}
+type CampaignListItem = {
+  address: Address;
+  number: number;
+  owner: Address;
+  completed: boolean;
+  goal: bigint;
+  minimum: bigint;
+};
 
-export function CampaignList() {
-
-  const completed = useReadContract({
-  address: campaignFactoryAddress,
-    abi: campaignFactoryAbi,
-    functionName: "completed",
-    chainId: sepolia.id,
+export function CampaignList({ manager }: { manager?: Address }) {
+  const list = useCampaignAddresses();
+  const addresses = (list.data ?? []) as readonly Address[];
+  const details = useReadContracts({
+    allowFailure: false,
+    contracts: addresses.flatMap((address) => [
+      { ...campaignContract(address), functionName: "manager" },
+      { ...campaignContract(address), functionName: "completed" },
+      { ...campaignContract(address), functionName: "fundingGoal" },
+      { ...campaignContract(address), functionName: "minimumContribution" },
+    ]),
+    query: { enabled: addresses.length > 0 },
   });
-  const campaignsQuery = useReadContract({
-      address: campaignFactoryAddress,
-      abi: campaignFactoryAbi,
-      functionName: "getDeployedCampaigns",
-      chainId: sepolia.id,
-  });
 
-  if (campaignsQuery.isPending) {
+  if (list.isPending || (addresses.length > 0 && details.isPending)) {
     return (
-      <div className="text-center py-5">
-        <div
-          className="spinner-border text-primary"
-          role="status"
-        />
-
-        <p className="text-secondary mt-3">
-          Učitavanje kampanja...
-        </p>
+      <div className="app-panel d-flex gap-3 align-items-center" role="status">
+        <span className="spinner-border spinner-border-sm" aria-hidden="true" />
+        Učitavanje kampanja…
       </div>
     );
   }
 
-  if (campaignsQuery.isError) {
+  if (list.isError || details.isError) {
     return (
-      <div className="alert alert-danger">
-        <h3 className="h6">No contracts</h3>
-
+      <div
+        className="alert alert-danger d-flex flex-wrap align-items-center gap-3"
+        role="alert"
+      >
+        Učitavanje kampanja nije uspelo.
         <button
-          type="button"
-          className="btn btn-outline-danger btn-sm"
-          onClick={() => campaignsQuery.refetch()}
+          className="btn btn-sm btn-outline-danger"
+          onClick={() =>
+            void (list.isError ? list.refetch() : details.refetch())
+          }
         >
-          Try again
+          Pokušaj ponovo
         </button>
       </div>
     );
   }
 
-  const campaigns =
-    (campaignsQuery.data ?? []) as readonly Address[];
+  const campaigns = addresses
+    .map((address, index): CampaignListItem => ({
+      address,
+      number: index + 1,
+      owner: details.data?.[index * 4] as Address,
+      completed: details.data?.[index * 4 + 1] === true,
+      goal: details.data?.[index * 4 + 2] as bigint,
+      minimum: details.data?.[index * 4 + 3] as bigint,
+    }))
+    .filter((campaign) => !manager || isAddressEqual(campaign.owner, manager));
 
-  if (campaigns.length === 0) {
+  if (!campaigns.length) {
     return (
-      <div className="border rounded-4 bg-light text-center py-5 px-3">
-        <i className="bi bi-inboxes display-5 text-secondary" />
-
-        <h3 className="h5 mt-3">
-          No campaigns :(
+      <div className="app-panel directory-empty">
+        <span className="empty-icon" aria-hidden="true">
+          <i className="bi bi-collection" />
+        </span>
+        <h3 className="h5 mb-0">
+          {manager ? "Još nemaš kampanja" : "Još nema objavljenih kampanja"}
         </h3>
-
-        <p className="text-secondary mb-0">
-          Create Campaign
-        </p>
       </div>
     );
   }
 
   return (
-    <div className="row g-4">
-      {campaigns.map((address, index) => (
-        <div
-          className="col-12 col-md-6 col-xl-4"
-          key={address}
-        >
-          <article className="card h-100 border-0 shadow-sm">
-            <div className="card-body p-4">
-              <span
-                className={`badge ${
-                  completed.data ? "bg-secondary" : "bg-success"
-                }`}
-              >
-                {completed.data ? "Completed" : "Active"}
-              </span>
-
-              <h3 className="h5">
-                Campaign {index + 1}
-              </h3>
-
-              <p className="small text-secondary text-break">
-                {shortenAddress(address)}
-              </p>
-
-              <Link
-                to={`/campaigns/${address}`}
-                className="btn btn-outline-primary w-100">
-                View Campaign
-              </Link>
+    <div className="campaign-directory">
+      {campaigns.map(({ address, number, completed, goal, minimum }) => (
+        <article className="app-panel directory-card" key={address}>
+          <div className="directory-card-top">
+            <span className="directory-card-icon" aria-hidden="true">
+              <i
+                className={manager ? "bi bi-folder2-open" : "bi bi-bullseye"}
+              />
+            </span>
+            <span
+              className={`campaign-status ${completed ? "campaign-status-complete" : ""}`}
+            >
+              {completed ? "Završena" : "Aktivna"}
+            </span>
+          </div>
+          <h3>Kampanja {number}</h3>
+          <p className="directory-address" title={address}>
+            {address.slice(0, 10)}…{address.slice(-6)}
+          </p>
+          <dl className="directory-metrics">
+            <div>
+              <dt>Cilj</dt>
+              <dd>{formatEther(goal)} ETH</dd>
             </div>
-          </article>
-        </div>
+            <div>
+              <dt>Minimalna donacija</dt>
+              <dd>{formatEther(minimum)} ETH</dd>
+            </div>
+          </dl>
+          <Link
+            to={`${manager ? "/manage" : ""}/campaigns/${address}`}
+            className="directory-link"
+            aria-label={`${manager ? "Upravljaj kampanjom" : "Pogledaj kampanju"} ${number}`}
+          >
+            {manager ? "Upravljaj kampanjom" : "Pogledaj kampanju"}
+            <i className="bi bi-arrow-right" aria-hidden="true" />
+          </Link>
+        </article>
       ))}
     </div>
   );

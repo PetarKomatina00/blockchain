@@ -1,4 +1,4 @@
-import {useConnect,useConnection,useConnectors,useDisconnect} from "wagmi";
+import { useConnect, useConnection, useConnectors, useDisconnect } from "wagmi";
 
 function shortenAddress(address: string): string {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
@@ -12,16 +12,16 @@ export function WalletButton() {
 
   if (connection.isConnected && connection.address) {
     return (
-      <div className="d-flex align-items-center gap-2">
-        <span className="badge text-bg-light border py-2 px-3">
-          <i className="bi bi-wallet2 me-2" />
+      <div className="wallet-controls">
+        <span className="wallet-address" title={connection.address}>
+          <i className="bi bi-wallet2" aria-hidden="true" />
 
           {shortenAddress(connection.address)}
         </span>
 
         <button
           type="button"
-          className="btn btn-outline-danger"
+          className="btn btn-outline-dark wallet-disconnect"
           onClick={() => disconnect.mutate()}
           disabled={disconnect.isPending}
         >
@@ -36,7 +36,7 @@ export function WalletButton() {
   return (
     <button
       type="button"
-      className="btn btn-primary"
+      className="btn btn-primary wallet-connect"
       disabled={!connector || connect.isPending}
       onClick={() => {
         if (connector) {
@@ -44,11 +44,9 @@ export function WalletButton() {
         }
       }}
     >
-      <i className="bi bi-wallet2 me-2" />
+      <i className="bi bi-wallet2" aria-hidden="true" />
 
-      {connect.isPending
-        ? "Povezivanje..."
-        : "Poveži wallet"}
+      {connect.isPending ? "Povezivanje..." : "Poveži novčanik"}
     </button>
   );
 }
