@@ -659,3 +659,23 @@ body {
     padding-inline: 0.5rem;
   }
 }
+
+@media (max-width: 360px) {
+  .site-brand {
+    gap: 0.4rem;
+    font-size: 0.92rem;
+  }
+
+  .brand-icon {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .wallet-connect {
+    padding-inline: 0.6rem;
+  }
+
+  .wallet-connect .bi {
+    display: none;
+  }
+}
